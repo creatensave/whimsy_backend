@@ -9,6 +9,7 @@ import {
 import type {
   AuthorizePaymentInput,
   AuthorizePaymentOutput,
+  BigNumberInput,
   CancelPaymentInput,
   CancelPaymentOutput,
   CapturePaymentInput,
@@ -68,8 +69,12 @@ class RazorpayProviderService extends AbstractPaymentProvider<RazorpayOptions> {
     })
   }
 
-  private toSubunits(amount: number | string | { valueOf(): number }): number {
-    const numeric = Number(amount)
+  private toSubunits(amount: BigNumberInput): number {
+    const raw =
+      typeof amount === "object" && amount !== null && "valueOf" in amount
+        ? (amount as { valueOf(): unknown }).valueOf()
+        : amount
+    const numeric = Number(raw)
     if (!Number.isFinite(numeric) || numeric <= 0) {
       throw new MedusaError(
         MedusaError.Types.INVALID_DATA,
@@ -270,9 +275,6 @@ class RazorpayProviderService extends AbstractPaymentProvider<RazorpayOptions> {
       if (order.status === "paid") {
         return { status: PaymentSessionStatus.CAPTURED }
       }
-      if (order.status === "attempted") {
-        return { status: PaymentSessionStatus.PENDING }
-      }
       return { status: PaymentSessionStatus.PENDING }
     } catch {
       return { status: PaymentSessionStatus.PENDING }
@@ -367,7 +369,7 @@ class RazorpayProviderService extends AbstractPaymentProvider<RazorpayOptions> {
       case "payment.captured":
       case "order.paid":
         return {
-          action: PaymentActions.CAPTURED,
+          action: PaymentActions.SUCCESSFUL,
           data: {
             session_id: sessionId,
             amount,
