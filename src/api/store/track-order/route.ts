@@ -35,51 +35,78 @@ export const POST = async (
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
 
-  const { data: orders } = await query.graph({
+  const orderFields = [
+    "id",
+    "display_id",
+    "status",
+    "fulfillment_status",
+    "payment_status",
+    "email",
+    "currency_code",
+    "total",
+    "subtotal",
+    "item_subtotal",
+    "shipping_total",
+    "discount_total",
+    "created_at",
+    "metadata",
+    "items.*",
+    "shipping_address.*",
+    "fulfillments.*",
+    "fulfillments.labels.*",
+  ]
+
+  // 1. Verify ownership using display_id + phone/email
+  const { data: matchedOrders } = await query.graph({
     entity: "order",
-    fields: [
-      "id",
-      "display_id",
-      "status",
-      "fulfillment_status",
-      "payment_status",
-      "email",
-      "currency_code",
-      "total",
-      "subtotal",
-      "item_subtotal",
-      "shipping_total",
-      "discount_total",
-      "created_at",
-      "metadata",
-      "items.*",
-      "shipping_address.*",
-      "fulfillments.*",
-      "fulfillments.labels.*",
-    ],
+    fields: orderFields,
     filters: {
       display_id: String(numericDisplayId),
     },
   })
 
-  const order = orders?.[0]
-  const orderEmail = (order?.email || "").toLowerCase()
-  const orderPhone = (order?.shipping_address?.phone || "")
+  const anchorOrder = matchedOrders?.[0]
+  const orderEmail = (anchorOrder?.email || "").toLowerCase()
+  const orderPhone = (anchorOrder?.shipping_address?.phone || "")
     .replace(/\D/g, "")
     .slice(-10)
 
   const isAuthorized =
-    Boolean(order) &&
+    Boolean(anchorOrder) &&
     (isEmail
       ? orderEmail === normalizedContact
       : orderPhone.length >= 10 && orderPhone === normalizedContact)
 
-  if (!isAuthorized) {
+  if (!isAuthorized || !anchorOrder) {
     throw new MedusaError(
       MedusaError.Types.NOT_FOUND,
-      "No matching order found. Please check your Order # and email or phone number."
+      "No matching order found. Please check your phone number and Order #."
     )
   }
 
-  return res.status(200).json({ order })
+  // 2. Fetch all orders linked to this verified customer's email/phone
+  const { data: relatedOrders } = await query.graph({
+    entity: "order",
+    fields: orderFields,
+    filters: orderEmail ? { email: orderEmail } : { id: anchorOrder.id },
+  })
+
+  const orders = (relatedOrders?.length ? relatedOrders : [anchorOrder])
+    .filter((o) => {
+      const e = (o.email || "").toLowerCase()
+      const p = (o.shipping_address?.phone || "").replace(/\D/g, "").slice(-10)
+      return (
+        (orderEmail && e === orderEmail) ||
+        (orderPhone.length >= 10 && p === orderPhone)
+      )
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    )
+
+  return res.status(200).json({
+    order: anchorOrder,
+    orders,
+  })
 }
